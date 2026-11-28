@@ -1,0 +1,19 @@
+WhiteDragon MV Studio v{version}
+Windows x64 免安裝版
+
+1. 將整個 ZIP 解壓縮到本機資料夾。
+2. 雙擊 Start-Studio.cmd 開啟空白工作台。
+3. 從「檔案」開啟既有 .wdmv，或選「加入素材庫」後把素材拖到相容軌道。
+4. 按「儲存專案」選擇存放位置。請將 .wdmv 與同一資料夾下的素材目錄一起保留。
+
+可從創作管理的「分鏡」批次匯入 MP4，並更換指定鏡的影片。
+從「音量」調整片段、音軌或主混音。完成後可使用「輸出成品」。
+
+WhiteDragonMVStudio.exe 也可啟動。若直接開 EXE 時視窗閃退，請用 Start-Studio.cmd。
+Start-Diagnostics.cmd 可查看簡化模式的診斷。在 PowerShell 中，加上 .\ 前綴執行。
+啟動記錄在 %LOCALAPPDATA%\WhiteDragonMVStudio\logs，無法寫入時改用 %TEMP%。
+
+如需本機人聲分離，先連線執行 Enable-Audio-Separation.cmd，再重新啟動工作台。
+下載後的推論在本機執行。分離出來的人聲及伴奏可能含有漏音和失真。
+
+版本、第三方授權及來源請見 Build-Info.json、THIRD_PARTY_NOTICES.md 及 licenses 資料夾。

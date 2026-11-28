@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "whitedragon-mv-studio"
+version = "0.5.7a0"
+description = "WhiteDragon MV Studio local music video editor and renderer"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "shirasu_koyuki"}]
+requires-python = ">=3.12"
+dependencies = ["numpy>=2,<3", "Pillow>=11,<14"]
+
+[project.optional-dependencies]
+desktop = ["PySide6-Essentials>=6.8,<7", "sounddevice>=0.5,<0.6"]
+stems = ["torch==2.9.1", "torchaudio==2.9.1"]
+
+[project.scripts]
+wdmv = "wdmv_studio.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+wdmv_studio = ["WhiteDragon.ico"]
