@@ -28,9 +28,9 @@ Name: "desktopicon"; Description: "建立桌面捷徑"; Flags: unchecked
 Source: "{#SrcDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\Start-Studio.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExe}"
+Name: "{group}\{#AppName}"; Filename: "{cmd}"; Parameters: "/d /c .\Start-Studio.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\app\wdmv_studio\WhiteDragon.ico"
 Name: "{group}\解除安裝 {#AppName}"; Filename: "{uninstallexe}"
-Name: "{userdesktop}\{#AppName}"; Filename: "{app}\Start-Studio.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{userdesktop}\{#AppName}"; Filename: "{cmd}"; Parameters: "/d /c .\Start-Studio.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\app\wdmv_studio\WhiteDragon.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Start-Studio.cmd"; WorkingDir: "{app}"; Description: "啟動 {#AppName}"; Flags: shellexec nowait postinstall skipifsilent
+Filename: "{cmd}"; Parameters: "/d /c .\Start-Studio.cmd"; WorkingDir: "{app}"; Description: "啟動 {#AppName}"; Flags: nowait postinstall skipifsilent

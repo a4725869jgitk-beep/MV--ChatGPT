@@ -125,7 +125,8 @@ jobs:
           $startLink = Join-Path ([Environment]::GetFolderPath('Programs')) 'WhiteDragon MV Studio\WhiteDragon MV Studio.lnk'
           $deskLink = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'WhiteDragon MV Studio.lnk'
           $startup = Join-Path $installed 'Start-Studio.cmd'
-          $icon = Join-Path $installed 'WhiteDragonMVStudio.exe'
+          $icon = Join-Path $installed 'app\wdmv_studio\WhiteDragon.ico'
+          $command = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'
           $uninstallers = @(Get-ChildItem -LiteralPath $installed -File -Filter 'unins*.exe')
           if ($uninstallers.Count -ne 1) { throw '找不到唯一的解除安裝程式。' }
           try {
@@ -133,9 +134,12 @@ jobs:
             foreach ($path in @($startLink, $deskLink)) {
               if (-not (Test-Path -LiteralPath $path)) { throw "缺少捷徑 $path" }
               $shortcut = $shell.CreateShortcut($path)
-              $shortcutIcon = ($shortcut.IconLocation -split ',', 2)[0].Trim().Trim('"')
-              if ($shortcut.TargetPath -ne $startup -or $shortcutIcon -ne $icon) {
-                throw "捷徑的啟動入口或圖標不符 $path"
+              $shortcutIcon = [Environment]::ExpandEnvironmentVariables(
+                ($shortcut.IconLocation -replace ',\s*-?\d+$', '').Trim().Trim('"'))
+              $shortcutTarget = [Environment]::ExpandEnvironmentVariables($shortcut.TargetPath)
+              if ($shortcutTarget -ne $command -or $shortcut.Arguments -ne '/d /c .\Start-Studio.cmd' -or
+                  $shortcut.WorkingDirectory -ne $installed -or $shortcutIcon -ne $icon) {
+                throw "捷徑 $path 的設定不符：目標 [$shortcutTarget]，參數 [$($shortcut.Arguments)]，工作目錄 [$($shortcut.WorkingDirectory)]，圖標 [$shortcutIcon]"
               }
             }
             $portableInfo = Get-FileHash -LiteralPath (Join-Path $portable 'Build-Info.json') -Algorithm SHA256
