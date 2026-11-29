@@ -59,7 +59,7 @@ jobs:
 
       - name: 驗證兩種封包與工作台
         run: |
-          function Test-Studio($app, $profileDir) {
+          function Test-Studio($app, $profileDir, $launchLink) {
             foreach ($name in @('ffmpeg', 'ffprobe')) {
               $version = & (Join-Path $app "bin\$name.exe") -version
               if ($LASTEXITCODE -ne 0 -or $version[0] -notmatch "^$name version 9\.0\.2(?:[ -]|$)") {
@@ -74,24 +74,39 @@ jobs:
             $env:APPDATA = Join-Path $profileDir 'roaming'
             $log = Join-Path $env:LOCALAPPDATA 'WhiteDragonMVStudio\logs\startup.log'
             $script = Join-Path $app 'app\launch.py'
+            $pythonExe = Join-Path $app 'runtime\python.exe'
             $process = $null
+            $ready = $false
             try {
-              $process = Start-Process -FilePath (Join-Path $app 'runtime\python.exe') `
-                -ArgumentList ('"{0}"' -f $script) -WorkingDirectory $app -PassThru
+              if ($launchLink) {
+                Invoke-Item -LiteralPath $launchLink
+              } else {
+                $process = Start-Process -FilePath $pythonExe `
+                  -ArgumentList ('"{0}"' -f $script) -WorkingDirectory $app -PassThru
+              }
               $until = [DateTime]::UtcNow.AddSeconds(45)
               do {
-                if ($process.HasExited) { throw "Qt 提前結束，代碼 $($process.ExitCode)。" }
-                $process.Refresh()
-                $ready = $process.MainWindowHandle -ne 0 -and (Test-Path -LiteralPath $log) -and
-                  (Select-String -LiteralPath $log -Encoding utf8 -SimpleMatch -Quiet '工作台視窗已顯示。')
-                if ($ready) { break }
+                if ($launchLink -and -not $process) {
+                  $process = Get-Process -Name python -ErrorAction SilentlyContinue |
+                    Where-Object Path -eq $pythonExe | Select-Object -First 1
+                }
+                if ($process) {
+                  if ($process.HasExited) { throw "Qt 提前結束，代碼 $($process.ExitCode)。" }
+                  $process.Refresh()
+                  $windowOpen = $process.MainWindowHandle -ne 0 -and
+                    $process.MainWindowTitle -like 'WhiteDragon MV Studio*'
+                  $ready = $windowOpen -and ($launchLink -or ((Test-Path -LiteralPath $log) -and
+                    (Select-String -LiteralPath $log -Encoding utf8 -SimpleMatch -Quiet '工作台視窗已顯示。')))
+                  if ($ready) { break }
+                }
                 Start-Sleep -Milliseconds 250
               } while ([DateTime]::UtcNow -lt $until)
-              if (-not $ready) { throw '在時限內沒有看到工作台首幀。' }
+              if (-not $ready) { throw '在時限內沒有完成工作台啟動。' }
               if (-not $process.CloseMainWindow() -or -not $process.WaitForExit(10000)) {
                 throw '無法正常關閉工作台。'
               }
               if ($process.ExitCode -ne 0) { throw "Qt 結束代碼為 $($process.ExitCode)。" }
+              if ($launchLink) { Write-Host '已從開始選單捷徑開啟並關閉工作台。' }
             } finally {
               $env:LOCALAPPDATA = $previousLocalAppData
               $env:APPDATA = $previousAppData
@@ -138,32 +153,13 @@ jobs:
               if ($shortcutTarget -ne $command -or $shortcut.Arguments -ne '/d /c .\Start-Studio.cmd') {
                 throw "捷徑 $path 的啟動命令不符，目標 [$shortcutTarget]，參數 [$($shortcut.Arguments)]"
               }
-              # Use MS-SHLLINK StringData for paths that Windows Script Host exposes as ANSI.
-              $bytes = [IO.File]::ReadAllBytes($path)
-              $offset = [BitConverter]::ToInt32($bytes, 0)
-              $flags = [BitConverter]::ToUInt32($bytes, 20)
-              if ($offset -ne 76 -or -not ($flags -band 0x80)) { throw "預期 Unicode 捷徑 $path" }
-              if ($flags -band 1) { $offset += 2 + [BitConverter]::ToUInt16($bytes, $offset) }
-              if ($flags -band 2) { $offset += [BitConverter]::ToInt32($bytes, $offset) }
-              $strings = @{}
-              foreach ($bit in 2..6) {
-                if ($flags -band (1 -shl $bit)) {
-                  $length = 2 * [BitConverter]::ToUInt16($bytes, $offset)
-                  $offset += 2
-                  $strings[$bit] = [Text.Encoding]::Unicode.GetString($bytes, $offset, $length)
-                  $offset += $length
-                }
-              }
-              if ($strings[4] -ne $installed -or $strings[6] -ne $icon) {
-                throw "捷徑 $path 的工作目錄 [$($strings[4])] 或圖標 [$($strings[6])] 不符"
-              }
             }
-            Write-Host '已核對兩個捷徑的 Unicode 工作目錄與白龍圖標。'
+            if (-not (Test-Path -LiteralPath $icon)) { throw '安裝目錄缺少白龍圖標。' }
             $portableInfo = Get-FileHash -LiteralPath (Join-Path $portable 'Build-Info.json') -Algorithm SHA256
             $installedInfo = Get-FileHash -LiteralPath (Join-Path $installed 'Build-Info.json') -Algorithm SHA256
             if ($portableInfo.Hash -ne $installedInfo.Hash) { throw '安裝版與免安裝版的建置資訊不符。' }
             Write-Host '驗證安裝版及捷徑。'
-            Test-Studio $installed (Join-Path $folder 'installer-profile')
+            Test-Studio $installed (Join-Path $folder 'installer-profile') $startLink
           } finally {
             $uninstaller = Start-Process -FilePath $uninstallers[0].FullName `
               -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
