@@ -1,8 +1,8 @@
 # 第三方元件與授權
 
-本專案的 MIT 授權適用於 WhiteDragon MV Studio 的原始碼。Windows 免安裝包保留第三方元件的個別授權與通知。實際輸入版本與 SHA-256 由 `build_exe.py` 鎖定，成品中的 `Build-Info.json` 會記錄同一份資料。
+本專案的 MIT 授權適用於 WhiteDragon MV Studio 的原始碼。Windows 安裝版和免安裝版保留第三方元件的個別授權與通知。實際應用程式輸入版本與 SHA-256 由 `build_exe.py` 鎖定，成品中的 `Build-Info.json` 會記錄同一份資料。
 
-## Windows 免安裝包
+## Windows 發行包
 
 | 元件 | 版本與授權 | 原始碼或上游通知 |
 | --- | --- | --- |
@@ -22,10 +22,11 @@ Qt 動態函式庫和 Python 套件分開存放於 `runtime/Lib/site-packages`�
 
 - 檔名為 `ffmpeg-9.0.2-essentials_build.zip`，SHA-256 為 `60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba`。
 - 組建含 libx264、libx265 等 GPL 選項。各個函式庫保留自己的適用授權，例如 libass 的 [ISC 授權](https://github.com/libass/libass/blob/master/COPYING)。原版 `ffmpeg.exe`、`ffprobe.exe` 以獨立程序執行。原發行的授權與建置說明收錄在 `licenses/FFmpeg/LICENSE.txt` 和 `licenses/FFmpeg/BUILD_README.txt`。
-- 發行免安裝 ZIP 時，請在同一 Release 提供能取得該組建完整對應原始碼的方式，涵蓋適用的連結函式庫、修改與建置腳本。上表的提交定位 FFmpeg 主程式。完整對應原始碼與下載方式需依該組建的實際內容核對。詳見 [GPLv3 第 1、6 節](https://www.gnu.org/licenses/gpl-3.0.html)。
+- 發行安裝版或免安裝 ZIP 時，請在同一 Release 提供能取得該組建完整對應原始碼的方式，涵蓋適用的連結函式庫、修改與建置腳本。上表的提交定位 FFmpeg 主程式。完整對應原始碼與下載方式需依該組建的實際內容核對。詳見 [GPLv3 第 1、6 節](https://www.gnu.org/licenses/gpl-3.0.html)。
 
 ## 選配的人聲分離及建置工具
 
 - `Enable-Audio-Separation.cmd` 連線安裝 PyTorch／TorchAudio 2.9.1 CPU 版和選配相依套件，依 `packaging/windows/stem-requirements.txt` 固定版本並核對 SHA-256。PyTorch 與 TorchAudio 適用 BSD 類授權及各 wheel 原有通知。來源為 [PyTorch 2.9.1](https://github.com/pytorch/pytorch/tree/v2.9.1) 與 [TorchAudio 2.9.1](https://github.com/pytorch/audio/tree/v2.9.1)。
 - Hybrid Demucs 使用 [TorchAudio 官方預訓練權重](https://download.pytorch.org/torchaudio/models/hdemucs_high_trained.pt)。獨立下載到使用者的本機模型目錄並核對固定雜湊。模型權重及訓練資料適用上游條款。重新包裝權重前須另行確認再散布條件。
 - `build_exe.py` 使用 [Zig 0.14.1](https://ziglang.org/download/#release-0.14.1) 編譯 Windows 啟動器。Zig 是建置工具，編譯器本體不進入發行 ZIP。Python 原始碼安裝使用 setuptools，套件的宣告列於 `pyproject.toml`。
+- Windows 安裝檔使用 [Inno Setup 6](https://jrsoftware.org/isinfo.php) 及其標準安裝引擎。授權與對應版本的原始碼見 [上游原始碼倉庫](https://github.com/jrsoftware/issrc)。

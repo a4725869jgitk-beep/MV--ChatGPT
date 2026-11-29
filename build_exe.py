@@ -1,4 +1,4 @@
-"""Build the Windows x64 portable ZIP from versioned, hash-checked inputs."""
+"""Build a Windows x64 portable ZIP and optional installer from verified inputs."""
 
 from argparse import ArgumentParser
 from hashlib import file_digest
@@ -198,6 +198,28 @@ def pack(folder: Path, zip_path: Path) -> None:
             raise ValueError(f"無法重新讀取 ZIP 項目 {failure}")
 
 
+def compile_installer(payload: Path, candidate: Path, version: str) -> None:
+    compiler = shutil.which("ISCC.exe")
+    if compiler is None:
+        for variable in ("ProgramFiles(x86)", "ProgramFiles"):
+            folder = os.environ.get(variable)
+            if folder:
+                executable = Path(folder) / "Inno Setup 6" / "ISCC.exe"
+                if executable.is_file():
+                    compiler = str(executable)
+                    break
+    if compiler is None:
+        raise FileNotFoundError("請安裝 Inno Setup 6，或將 ISCC.exe 所在目錄加入 PATH")
+    numeric_version = re.match(r"[0-9]+\.[0-9]+\.[0-9]+", version).group()
+    subprocess.run(
+        [compiler, f"/DAppVersion={version}", f"/DAppVersionNumber={numeric_version}",
+         f"/DSrcDir={payload}", f"/O{candidate.parent}", f"/F{candidate.stem}",
+         str(ROOT / "installer.iss")],
+        check=True,
+    )
+    required_files(candidate.parent, (candidate.name,))
+
+
 def release_version(value: str) -> str:
     if len(value) > 48 or not re.fullmatch(r"v?[0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9.-]*", value):
         raise ValueError("版本須為 v1.0.0、0.5.7a0 等版本號")
@@ -210,7 +232,8 @@ def main() -> None:
             stream.reconfigure(encoding="utf-8", errors="replace")
     default_version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("--version", default=default_version, help="發行 ZIP 的版本號")
+    parser.add_argument("--version", default=default_version, help="打包輸出的版本號")
+    parser.add_argument("--installer", action="store_true", help="同時產生 Inno Setup 安裝檔")
     args = parser.parse_args()
     if sys.platform != "win32":
         parser.error("請在 Windows x64 執行打包")
@@ -226,11 +249,18 @@ def main() -> None:
             launcher = compile_launcher(build / ZIG_NAME / "zig.exe", build)
             output = build / "WhiteDragon-MV-Studio"
             assemble(cache, launcher, output, version)
-            zip_path = dist / f"WhiteDragon-MV-Studio-v{version}-Windows-x64.zip"
-            candidate = build / zip_path.name
-            pack(output, candidate)
-            os.replace(candidate, zip_path)
-        print(f"{zip_path}\nSHA-256 {digest(zip_path)}")
+            name = f"WhiteDragon-MV-Studio-v{version}-Windows-x64"
+            zip_candidate = build / f"{name}.zip"
+            pack(output, zip_candidate)
+            candidates = [zip_candidate]
+            if args.installer:
+                setup_candidate = build / f"{name}-Setup.exe"
+                compile_installer(output, setup_candidate, version)
+                candidates.append(setup_candidate)
+            for candidate in candidates:
+                published = dist / candidate.name
+                os.replace(candidate, published)
+                print(f"{published}\nSHA-256 {digest(published)}")
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"打包失敗。{error}\n")
 
