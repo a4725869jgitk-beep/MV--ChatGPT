@@ -138,41 +138,27 @@ jobs:
               if ($shortcutTarget -ne $command -or $shortcut.Arguments -ne '/d /c .\Start-Studio.cmd') {
                 throw "捷徑 $path 的啟動命令不符，目標 [$shortcutTarget]，參數 [$($shortcut.Arguments)]"
               }
+              # Use MS-SHLLINK StringData for paths that Windows Script Host exposes as ANSI.
+              $bytes = [IO.File]::ReadAllBytes($path)
+              $offset = [BitConverter]::ToInt32($bytes, 0)
+              $flags = [BitConverter]::ToUInt32($bytes, 20)
+              if ($offset -ne 76 -or -not ($flags -band 0x80)) { throw "預期 Unicode 捷徑 $path" }
+              if ($flags -band 1) { $offset += 2 + [BitConverter]::ToUInt16($bytes, $offset) }
+              if ($flags -band 2) { $offset += [BitConverter]::ToInt32($bytes, $offset) }
+              $strings = @{}
+              foreach ($bit in 2..6) {
+                if ($flags -band (1 -shl $bit)) {
+                  $length = 2 * [BitConverter]::ToUInt16($bytes, $offset)
+                  $offset += 2
+                  $strings[$bit] = [Text.Encoding]::Unicode.GetString($bytes, $offset, $length)
+                  $offset += $length
+                }
+              }
+              if ($strings[4] -ne $installed -or $strings[6] -ne $icon) {
+                throw "捷徑 $path 的工作目錄 [$($strings[4])] 或圖標 [$($strings[6])] 不符"
+              }
             }
-            # Windows Script Host can expose ANSI paths even for a Unicode link.
-            @'
-          from pathlib import Path, PureWindowsPath
-          from struct import unpack_from
-          import sys
-
-          def check_unicode_path_fields(link, installed, icon):
-              # MS-SHLLINK stores these fields in StringData after the optional IDList and LinkInfo.
-              data = link.read_bytes()
-              header = unpack_from("<I", data, 0)[0]
-              flags = unpack_from("<I", data, 20)[0]
-              if header != 76 or flags & 0x80 == 0:
-                  raise ValueError(f"{link.name} 缺少 Unicode 捷徑標頭")
-              pos = header
-              if flags & 1:
-                  pos += 2 + unpack_from("<H", data, pos)[0]
-              if flags & 2:
-                  pos += unpack_from("<I", data, pos)[0]
-              strings = {}
-              for bit in range(2, 7):
-                  if flags & (1 << bit):
-                      length = unpack_from("<H", data, pos)[0] * 2
-                      pos += 2
-                      strings[bit] = data[pos:pos + length].decode("utf-16-le")
-                      pos += length
-              if PureWindowsPath(strings.get(4, "")) != installed or PureWindowsPath(strings.get(6, "")) != icon:
-                  raise ValueError(f"{link.name} 路徑不符，工作目錄 {strings.get(4)!r}，圖標 {strings.get(6)!r}")
-
-          installed, icon = map(PureWindowsPath, sys.argv[1:3])
-          for name in sys.argv[3:]:
-              check_unicode_path_fields(Path(name), installed, icon)
-          print("已核對兩個捷徑的 Unicode 工作目錄與白龍圖標。")
-          '@ | python - $installed $icon $startLink $deskLink
-            if ($LASTEXITCODE -ne 0) { throw '捷徑的 Unicode 路徑驗證失敗。' }
+            Write-Host '已核對兩個捷徑的 Unicode 工作目錄與白龍圖標。'
             $portableInfo = Get-FileHash -LiteralPath (Join-Path $portable 'Build-Info.json') -Algorithm SHA256
             $installedInfo = Get-FileHash -LiteralPath (Join-Path $installed 'Build-Info.json') -Algorithm SHA256
             if ($portableInfo.Hash -ne $installedInfo.Hash) { throw '安裝版與免安裝版的建置資訊不符。' }
