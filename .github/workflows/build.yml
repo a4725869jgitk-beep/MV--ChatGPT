@@ -57,6 +57,15 @@ jobs:
           }
           if ($LASTEXITCODE -ne 0) { throw 'Windows 打包失敗。' }
 
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: WhiteDragon-MV-Studio-Windows-x64
+          path: |
+            dist/*-Windows-x64.zip
+            dist/*-Windows-x64-Setup.exe
+          if-no-files-found: error
+          compression-level: 0
+
       - name: 驗證兩種封包與工作台
         run: |
           function Test-Studio($app, $profileDir, $launchLink) {
@@ -102,6 +111,8 @@ jobs:
                 Start-Sleep -Milliseconds 250
               } while ([DateTime]::UtcNow -lt $until)
               if (-not $ready) { throw '在時限內沒有完成工作台啟動。' }
+              # Keep a handle to a process discovered after starting a shortcut.
+              $null = $process.Handle
               if (-not $process.CloseMainWindow() -or -not $process.WaitForExit(10000)) {
                 throw '無法正常關閉工作台。'
               }
@@ -169,15 +180,6 @@ jobs:
             }
             Write-Host '解除安裝已移除啟動檔與捷徑。'
           }
-
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: WhiteDragon-MV-Studio-Windows-x64
-          path: |
-            dist/*-Windows-x64.zip
-            dist/*-Windows-x64-Setup.exe
-          if-no-files-found: error
-          compression-level: 0
 
   attach-release:
     if: github.event_name == 'release'
