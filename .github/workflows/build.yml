@@ -3,6 +3,8 @@ name: 打包 Windows x64 版
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   release:
     types: [published]
   workflow_dispatch:
@@ -32,7 +34,16 @@ jobs:
         with:
           python-version: '3.13.12'
 
-      - name: 建立免安裝 ZIP
+      - name: 準備 Inno Setup 6
+        run: |
+          $compiler = Join-Path "${env:ProgramFiles(x86)}" 'Inno Setup 6\ISCC.exe'
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and
+              -not (Test-Path -LiteralPath $compiler)) {
+            choco install innosetup --version=6.7.1 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup 6 安裝失敗。' }
+          }
+
+      - name: 建立安裝檔與免安裝 ZIP
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
@@ -40,57 +51,114 @@ jobs:
             if ($env:RELEASE_TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9.-]*$') {
               throw '發行標籤請使用 v1.0.0 格式。'
             }
-            python build_exe.py --version $env:RELEASE_TAG
+            python build_exe.py --installer --version $env:RELEASE_TAG
           } else {
-            python build_exe.py
+            python build_exe.py --installer
           }
           if ($LASTEXITCODE -ne 0) { throw 'Windows 打包失敗。' }
 
-      - name: 驗證 ZIP、媒體工具與 Qt 工作台
+      - name: 驗證兩種封包與工作台
         run: |
-          $archives = @(Get-ChildItem -LiteralPath dist -File -Filter '*-Windows-x64.zip')
-          if ($archives.Count -ne 1) { throw '預期 dist 內有一份免安裝 ZIP。' }
-          $folder = Join-Path $env:RUNNER_TEMP 'WhiteDragon MV 驗收'
-          Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $folder
-          $app = Join-Path $folder 'WhiteDragon-MV-Studio'
-          foreach ($name in @('ffmpeg', 'ffprobe')) {
-            $version = & (Join-Path $app "bin\$name.exe") -version
-            if ($LASTEXITCODE -ne 0 -or $version[0] -notmatch "^$name version 9\.0\.2(?:[ -]|$)") {
-              throw "$name 版本或啟動異常：$($version[0])"
+          function Test-Studio($app, $profileDir) {
+            foreach ($name in @('ffmpeg', 'ffprobe')) {
+              $version = & (Join-Path $app "bin\$name.exe") -version
+              if ($LASTEXITCODE -ne 0 -or $version[0] -notmatch "^$name version 9\.0\.2(?:[ -]|$)") {
+                throw "$name 版本或啟動異常，$($version[0])"
+              }
+              Write-Host $version[0]
             }
-            Write-Host $version[0]
+
+            $previousLocalAppData = $env:LOCALAPPDATA
+            $previousAppData = $env:APPDATA
+            $env:LOCALAPPDATA = Join-Path $profileDir 'local'
+            $env:APPDATA = Join-Path $profileDir 'roaming'
+            $log = Join-Path $env:LOCALAPPDATA 'WhiteDragonMVStudio\logs\startup.log'
+            $script = Join-Path $app 'app\launch.py'
+            $process = $null
+            try {
+              $process = Start-Process -FilePath (Join-Path $app 'runtime\python.exe') `
+                -ArgumentList ('"{0}"' -f $script) -WorkingDirectory $app -PassThru
+              $until = [DateTime]::UtcNow.AddSeconds(45)
+              do {
+                if ($process.HasExited) { throw "Qt 提前結束，代碼 $($process.ExitCode)。" }
+                $process.Refresh()
+                $ready = $process.MainWindowHandle -ne 0 -and (Test-Path -LiteralPath $log) -and
+                  (Select-String -LiteralPath $log -Encoding utf8 -SimpleMatch -Quiet '工作台視窗已顯示。')
+                if ($ready) { break }
+                Start-Sleep -Milliseconds 250
+              } while ([DateTime]::UtcNow -lt $until)
+              if (-not $ready) { throw '在時限內沒有看到工作台首幀。' }
+              if (-not $process.CloseMainWindow() -or -not $process.WaitForExit(10000)) {
+                throw '無法正常關閉工作台。'
+              }
+              if ($process.ExitCode -ne 0) { throw "Qt 結束代碼為 $($process.ExitCode)。" }
+            } finally {
+              $env:LOCALAPPDATA = $previousLocalAppData
+              $env:APPDATA = $previousAppData
+              if ($process -and -not $process.HasExited) { $process.Kill(); [void]$process.WaitForExit(10000) }
+              if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Encoding utf8 }
+            }
           }
 
-          $env:LOCALAPPDATA = Join-Path $folder 'local'
-          $env:APPDATA = Join-Path $folder 'roaming'
-          $log = Join-Path $env:LOCALAPPDATA 'WhiteDragonMVStudio\logs\startup.log'
-          $script = Join-Path $app 'app\launch.py'
-          $process = Start-Process -FilePath (Join-Path $app 'runtime\python.exe') `
-            -ArgumentList ('"{0}"' -f $script) -WorkingDirectory $app -PassThru
+          $archives = @(Get-ChildItem -LiteralPath dist -File -Filter '*-Windows-x64.zip')
+          $setups = @(Get-ChildItem -LiteralPath dist -File -Filter '*-Windows-x64-Setup.exe')
+          if ($archives.Count -ne 1 -or $setups.Count -ne 1 -or
+              $setups[0].Name -ne "$($archives[0].BaseName)-Setup.exe") {
+            throw '預期 dist 內有同版本的 ZIP 和 Setup.exe。'
+          }
+
+          $folder = Join-Path $env:RUNNER_TEMP 'WhiteDragon MV 驗收'
+          Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $folder
+          $portable = Join-Path $folder 'WhiteDragon-MV-Studio'
+          Write-Host '驗證免安裝版。'
+          Test-Studio $portable (Join-Path $folder 'portable-profile')
+
+          $installed = Join-Path $folder '已安裝'
+          $installerLog = Join-Path $folder 'install.log'
+          $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /TASKS=desktopicon /DIR="{0}" /LOG="{1}"' -f $installed, $installerLog
+          $installer = Start-Process -FilePath $setups[0].FullName -ArgumentList $arguments -Wait -PassThru
+          if ($installer.ExitCode -ne 0) {
+            if (Test-Path -LiteralPath $installerLog) { Get-Content -LiteralPath $installerLog -Tail 35 }
+            throw "Setup.exe 結束代碼為 $($installer.ExitCode)。"
+          }
+
+          $startLink = Join-Path ([Environment]::GetFolderPath('Programs')) 'WhiteDragon MV Studio\WhiteDragon MV Studio.lnk'
+          $deskLink = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'WhiteDragon MV Studio.lnk'
+          $startup = Join-Path $installed 'Start-Studio.cmd'
+          $icon = Join-Path $installed 'WhiteDragonMVStudio.exe'
+          $uninstallers = @(Get-ChildItem -LiteralPath $installed -File -Filter 'unins*.exe')
+          if ($uninstallers.Count -ne 1) { throw '找不到唯一的解除安裝程式。' }
           try {
-            $until = [DateTime]::UtcNow.AddSeconds(45)
-            do {
-              if ($process.HasExited) { throw "Qt 提前結束，代碼 $($process.ExitCode)。" }
-              $process.Refresh()
-              $ready = $process.MainWindowHandle -ne 0 -and (Test-Path -LiteralPath $log) -and
-                (Select-String -LiteralPath $log -Encoding utf8 -SimpleMatch -Quiet '工作台視窗已顯示。')
-              if ($ready) { break }
-              Start-Sleep -Milliseconds 250
-            } while ([DateTime]::UtcNow -lt $until)
-            if (-not $ready) { throw '在時限內沒有看到工作台首幀。' }
-            if (-not $process.CloseMainWindow() -or -not $process.WaitForExit(10000)) {
-              throw '無法正常關閉工作台。'
+            $shell = New-Object -ComObject WScript.Shell
+            foreach ($path in @($startLink, $deskLink)) {
+              if (-not (Test-Path -LiteralPath $path)) { throw "缺少捷徑 $path" }
+              $shortcut = $shell.CreateShortcut($path)
+              $shortcutIcon = ($shortcut.IconLocation -split ',', 2)[0].Trim().Trim('"')
+              if ($shortcut.TargetPath -ne $startup -or $shortcutIcon -ne $icon) {
+                throw "捷徑的啟動入口或圖標不符 $path"
+              }
             }
-            if ($process.ExitCode -ne 0) { throw "Qt 結束代碼為 $($process.ExitCode)。" }
+            $portableInfo = Get-FileHash -LiteralPath (Join-Path $portable 'Build-Info.json') -Algorithm SHA256
+            $installedInfo = Get-FileHash -LiteralPath (Join-Path $installed 'Build-Info.json') -Algorithm SHA256
+            if ($portableInfo.Hash -ne $installedInfo.Hash) { throw '安裝版與免安裝版的建置資訊不符。' }
+            Write-Host '驗證安裝版及捷徑。'
+            Test-Studio $installed (Join-Path $folder 'installer-profile')
           } finally {
-            if (-not $process.HasExited) { $process.Kill(); [void]$process.WaitForExit(10000) }
-            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Encoding utf8 }
+            $uninstaller = Start-Process -FilePath $uninstallers[0].FullName `
+              -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+            if ($uninstaller.ExitCode -ne 0) { throw "解除安裝失敗，代碼 $($uninstaller.ExitCode)。" }
+            foreach ($path in @($startup, $icon, $startLink, $deskLink)) {
+              if (Test-Path -LiteralPath $path) { throw "解除安裝後仍存在 $path" }
+            }
+            Write-Host '解除安裝已移除啟動檔與捷徑。'
           }
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: WhiteDragon-MV-Studio-Windows-x64
-          path: dist/*-Windows-x64.zip
+          path: |
+            dist/*-Windows-x64.zip
+            dist/*-Windows-x64-Setup.exe
           if-no-files-found: error
           compression-level: 0
 
@@ -107,13 +175,35 @@ jobs:
           name: WhiteDragon-MV-Studio-Windows-x64
           path: release-assets
 
-      - name: 附上免安裝 ZIP
+      - name: 附上安裝檔與免安裝 ZIP
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           $archives = @(Get-ChildItem -LiteralPath release-assets -File -Filter '*-Windows-x64.zip')
-          if ($archives.Count -ne 1) { throw '發行附件應為一份已驗證的 ZIP。' }
-          gh release upload --repo $env:GITHUB_REPOSITORY -- $env:RELEASE_TAG $archives[0].FullName
-          if ($LASTEXITCODE -ne 0) { throw 'Release 附件上傳失敗。' }
+          $setups = @(Get-ChildItem -LiteralPath release-assets -File -Filter '*-Windows-x64-Setup.exe')
+          if ($archives.Count -ne 1 -or $setups.Count -ne 1 -or
+              $setups[0].Name -ne "$($archives[0].BaseName)-Setup.exe") {
+            throw '發行附件應為同版本的一份 ZIP 和一份 Setup.exe。'
+          }
+
+          $metadata = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG"
+          if ($LASTEXITCODE -ne 0) { throw '無法讀取目標 Release。' }
+          $release = $metadata | ConvertFrom-Json
+          $upload = @()
+          foreach ($file in @($archives[0], $setups[0])) {
+            $existing = $release.assets | Where-Object name -eq $file.Name
+            if (-not $existing) {
+              $upload += $file.FullName
+              continue
+            }
+            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($existing.state -ne 'uploaded' -or $existing.digest -ne "sha256:$hash") {
+              throw "Release 已有同名附件且內容不同，$($file.Name)"
+            }
+          }
+          if ($upload.Count -gt 0) {
+            gh release upload --repo $env:GITHUB_REPOSITORY -- $env:RELEASE_TAG @upload
+            if ($LASTEXITCODE -ne 0) { throw 'Release 附件上傳失敗。' }
+          }

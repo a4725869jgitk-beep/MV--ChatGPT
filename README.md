@@ -31,11 +31,14 @@ WhiteDragon MV Studio is a local music video editor with multitrack editing, lyr
 
 ## 安裝與使用
 
-### Windows x64 免安裝版
+### Windows x64
 
-1. 從 GitHub 的 Releases 下載 Windows x64 ZIP，完整解壓縮。
-2. 雙擊 `Start-Studio.cmd` 進入空白工作台，拖放素材或從「檔案」開啟專案。首次按下「儲存專案」時可選擇存放位置。
-3. 如需本機人聲分離，執行同一資料夾內的 `Enable-Audio-Separation.cmd`。安裝好後重新開啟工作台。
+到 [Releases](https://github.com/a4725869jgitk-beep/MV--ChatGPT/releases) 下載，選擇其中一種。
+
+- **安裝版** `WhiteDragon-MV-Studio-v<版本>-Windows-x64-Setup.exe`。安裝到使用者自己的資料夾，可從開始選單開啟，並可選擇建立桌面捷徑。可在 Windows 的「已安裝的應用程式」解除安裝。
+- **免安裝版** `WhiteDragon-MV-Studio-v<版本>-Windows-x64.zip`。完整解壓縮後雙擊 `Start-Studio.cmd`。
+
+倉庫為私人時，請用具有讀取權限的 GitHub 帳號開啟下載頁。進入工作台後可拖放素材或從「檔案」開啟專案。首次儲存專案時可選擇存放位置。需要本機人聲分離時，在程式資料夾執行 `Enable-Audio-Separation.cmd`，完成後重新開啟工作台。
 
 工作台與 `WhiteDragonMVStudio.exe` 使用同一個白龍圖標。桌面捷徑可指向 `Start-Studio.cmd`，並選擇 EXE 作為圖標來源。若直接開 EXE 時視窗閃退，可從同一資料夾執行 `Start-Studio.cmd`。需要診斷時執行 `Start-Diagnostics.cmd`。在 PowerShell 中，用 `.\Start-Studio.cmd` 或 `.\Start-Diagnostics.cmd` 執行。
 
@@ -51,7 +54,7 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m wdmv_studio studio
 ```
 
-FFmpeg 搜尋順序為 `WDMV_TOOLS_DIR`、免安裝版內附工具、`PATH`，最後是 Windows 預設 WinGet 工具捷徑。從原始碼在 Linux 開啟需要相容的 Qt 顯示環境與 PortAudio。此倉庫的二進位發行以 Windows x64 為目標。
+FFmpeg 搜尋順序為 `WDMV_TOOLS_DIR`、Windows 發行包內附工具、`PATH`，最後是 Windows 預設 WinGet 工具捷徑。從原始碼在 Linux 開啟需要相容的 Qt 顯示環境與 PortAudio。此倉庫的二進位發行以 Windows x64 為目標。
 
 命令列可執行 `wdmv --help`。在免安裝版中使用 `.\wdmv.cmd --help`。例如便攜專案可以用 `wdmv unpack mv.zip mv` 解包後開啟 `mv/project.wdmv`。
 
@@ -63,7 +66,9 @@ FFmpeg 搜尋順序為 `WDMV_TOOLS_DIR`、免安裝版內附工具、`PATH`，�
 python build_exe.py
 ```
 
-產物為 `dist/WhiteDragon-MV-Studio-v<版本>-Windows-x64.zip`。可用 `--version v1.0.0` 指定檔名版本。GitHub Actions 會在 `main` 推送或手動執行後打包和驗證啟動。由維護者在 GitHub 網頁以 `v` 開頭的標籤發布 Release 時，工作流程會將驗證後的免安裝 ZIP 附上。此流程需要倉庫允許在 Release 發布後新增附件。發行前請完成 Windows 實機驗收，並依第三方授權說明提供對應原始碼。
+產物位於 `dist/`。裝有 Inno Setup 6 時，使用 `python build_exe.py --installer` 同時產生安裝版和免安裝版。兩種封包使用同一份程式目錄。可加上 `--version v1.0.0` 指定版本。
+
+GitHub Actions 會在推送 `main`、開立合併至 `main` 的 PR 或手動執行時打包兩種驗收包。正式發布時，維護者可從 [新增 Release](https://github.com/a4725869jgitk-beep/MV--ChatGPT/releases/new) 選擇 `main` 並建立以 `v` 開頭的版本標籤。按下 Publish release 後，工作流程會把驗證過的 Setup.exe 和 ZIP 附到同一筆 Release。此流程需要倉庫允許在 Release 發布後新增附件。發布前請完成 Windows 實機驗收，並依第三方授權說明提供對應原始碼。
 
 ## 快捷鍵
 
