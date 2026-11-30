@@ -25,16 +25,18 @@ from .portable import import_media, link_shot, pack_project, save_new_project
 from .studio_analysis import AudioAnalysis
 from .studio_controls import VolumeEditor, WORKBENCH_STYLE, step_buttons
 from .studio_edit import (
-    accepts_asset, asset_uses, content_length, content_start, delete_clip, move_clip, place_asset,
+    accepts_asset, asset_uses, clip_source, content_length, content_start, delete_clip, move_clip, place_asset,
     remove_asset, resize_clip, split_clip,
 )
+from .studio_effects import MEDIA_EFFECTS
 from .studio_export import CORE_CODECS, export_audio, export_frame, render_studio
 from .stem_project import LISTEN_MODES, add_split, listen_document, source_for_clip
 from .stems import default_weights, split_file
 from .studio import MAX_DURATION, StudioDocument, TRACK_NAMES, ensure_audio_tracks, stamp
 from .studio_library import StudioLibrary
 from .studio_mix import mix_audio
-from .studio_render import RENDER_EFFECTS, StudioRenderer
+from .studio_presets import EFFECT_NAMES, SUBTITLE_PRESETS, TEMPLATES, Template, set_default_style, template_project
+from .studio_render import StudioRenderer
 from .studio_timeline import StudioTimeline
 from .timebase import RATE, SECOND, ceil_fraction
 
@@ -305,6 +307,8 @@ class Workbench(QMainWindow):
                 page = self.make_media_page(lst)
             else:
                 lst = page = QListWidget()
+                if name in ("特效", "樣式", "模板"):
+                    page = self.make_preset_page(name, lst)
             if name == "分鏡":
                 page = QWidget()
                 scene_layout = QVBoxLayout(page)
@@ -478,11 +482,12 @@ class Workbench(QMainWindow):
         self.read_document()
         self.paint_scene()
 
-    def set_project(self, document: StudioDocument | None) -> None:
+    def set_project(self, document: StudioDocument | None, *, template: Template | None = None) -> None:
         untitled = document is None
         if document is None:
             folder = Path(tempfile.mkdtemp(prefix="untitled-", dir=self.workspace))
-            document = StudioDocument.blank(folder / "未命名 MV.wdmv")
+            path = folder / "未命名 MV.wdmv"
+            document = template_project(path, template) if template else StudioDocument.blank(path)
         else:
             ensure_audio_tracks(document.data["tracks"])
         self.untitled = untitled
@@ -520,7 +525,7 @@ class Workbench(QMainWindow):
             return
         self.switch_project(document)
 
-    def switch_project(self, document: StudioDocument | None) -> None:
+    def switch_project(self, document: StudioDocument | None, *, template: Template | None = None) -> None:
         if self.pending_import or self.pending_split:
             self.statusBar().showMessage("素材作業完成後即可切換專案")
             return
@@ -533,7 +538,7 @@ class Workbench(QMainWindow):
             recover_draft(document, self)
         previous_renderer = self.renderer
         try:
-            self.set_project(document)
+            self.set_project(document, template=template)
         except OSError as error:
             self.statusBar().showMessage(str(error))
             return
@@ -550,6 +555,8 @@ class Workbench(QMainWindow):
         self.statusBar().clearMessage()
         self.read_document()
         self.paint_scene()
+        if template:
+            self.statusBar().showMessage(f"已使用「{template.name}」建立新專案")
 
     def confirm_leave_project(self) -> bool:
         if not self.untitled and self.autosave.isChecked():
@@ -863,6 +870,170 @@ class Workbench(QMainWindow):
         self.apply_edit(self.selected["id"] if self.selected else None, audio_changed=bool(clips))
         self.statusBar().showMessage("已從素材庫移除")
 
+    def make_preset_page(self, name, items):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(4, 4, 4, 4)
+        note = QLabel()
+        note.setTextFormat(Qt.PlainText)
+        note.setWordWrap(True)
+        note.setProperty("role", "detail")
+        layout.addWidget(note)
+        layout.addWidget(items, 1)
+        items.setAccessibleName(name)
+        if name == "特效":
+            self.effect_note = note
+            for kind, label in EFFECT_NAMES.items():
+                item = QListWidgetItem(label)
+                item.setData(Qt.UserRole, kind)
+                items.addItem(item)
+            items.setCurrentRow(0)
+            strength_row = QHBoxLayout()
+            label = QLabel("強度")
+            strength_row.addWidget(label)
+            self.effect_strength = QDoubleSpinBox()
+            self.effect_strength.setDecimals(0)
+            self.effect_strength.setSuffix(" %")
+            self.effect_strength.setRange(0, 200)
+            self.effect_strength.setAccessibleName("特效強度")
+            label.setBuddy(self.effect_strength)
+            strength_row.addWidget(self.effect_strength, 1)
+            layout.addLayout(strength_row)
+            self.effect_apply = self.command_button("套用至所選片段", self.apply_library_effect, "primary")
+            self.effect_remove = self.command_button("移除此特效", self.remove_library_effect)
+            layout.addWidget(self.effect_apply)
+            layout.addWidget(self.effect_remove)
+        elif name == "樣式":
+            note.setText("字幕樣式可設為專案預設，或套用到所選字幕。")
+            self.style_apply = self.command_button("套用至所選字幕", lambda: self.apply_library_style(to_caption=True),
+                                                   "primary")
+            self.style_default = self.command_button("設為專案預設", self.apply_library_style)
+            layout.addWidget(self.style_apply)
+            layout.addWidget(self.style_default)
+        else:
+            self.template_note = note
+            items.addItems([template.name for template in TEMPLATES])
+            items.setCurrentRow(0)
+            layout.addWidget(self.command_button("以此模板建立新專案", self.apply_library_template, "primary"))
+        items.currentRowChanged.connect(lambda _: self.refresh_preset_actions())
+        return page
+
+    def library_choice(self, name):
+        item = self.lists[name].currentItem()
+        return item.data(Qt.UserRole) if item is not None else None
+
+    def refresh_styles(self):
+        items = self.lists["樣式"]
+        selected = self.library_choice("樣式") or self.document.data.get("style_id")
+        self.subtitle_styles = {style["id"]: style for style in self.document.data["styles"]}
+        for preset in SUBTITLE_PRESETS:
+            self.subtitle_styles.setdefault(preset["id"], preset)
+        with QSignalBlocker(items):
+            items.clear()
+            for row, (style_id, style) in enumerate(self.subtitle_styles.items()):
+                item = QListWidgetItem(style["name"])
+                item.setData(Qt.UserRole, style_id)
+                item.setToolTip(f"{style['size']:g} px · 文字 {style['fill']} · 高亮 {style['accent']}")
+                items.addItem(item)
+                if style_id == selected:
+                    items.setCurrentRow(row)
+            if items.currentRow() < 0:
+                items.setCurrentRow(0)
+
+    def selected_library_effect(self, kind):
+        if self.selected is None or kind is None:
+            return None
+        return next((effect for effect in self.selected["effects"] if effect["type"] == kind), None)
+
+    def refresh_preset_actions(self):
+        clip = self.selected
+        track = self.track_for(clip) if clip else None
+        busy = self.pending_import or self.pending_split
+        editable = bool(track and not track.get("locked") and not busy)
+        kind = self.library_choice("特效")
+        applied = self.selected_library_effect(kind)
+        compatible = bool(clip and (kind not in MEDIA_EFFECTS or clip.get("builtin") == "moon" or
+                          clip_source(self.document.data, clip).get("kind") in {"image", "video"}))
+        enabled = bool(editable and track["kind"] != "audio" and kind and compatible)
+        if not enabled:
+            note = "請先在時間軸選取可編輯的畫面片段。"
+            if editable and track["kind"] != "audio" and kind and not compatible:
+                note = "這項特效需要圖片或影片片段。"
+        else:
+            label = clip["label"].partition("\n")[0]
+            note = f"套用對象為「{label[:48]}{'…' if len(label) > 48 else ''}」。"
+            if kind in {"spectrum", "linear", "ring", "bands"}:
+                note += "播放時會跟著專案音訊反應。"
+        self.effect_note.setText(note)
+        self.effect_apply.setEnabled(enabled)
+        self.effect_remove.setEnabled(editable and applied is not None and track["kind"] != "audio")
+        self.effect_strength.setEnabled(enabled)
+        self.effect_strength.setValue(100 * ((applied or {}).get("params") or {}).get("strength", .65))
+        style = self.library_choice("樣式") is not None
+        self.style_apply.setEnabled(bool(style and editable and clip.get("caption")))
+        self.style_default.setEnabled(style and not busy)
+        row = self.lists["模板"].currentRow()
+        if row >= 0:
+            template = TEMPLATES[row]
+            width, height = template.size
+            subtitle = next(preset["name"] for preset in SUBTITLE_PRESETS if preset["id"] == template.style_id)
+            effects = "、".join(EFFECT_NAMES[name] for name, _ in template.effects)
+            self.template_note.setText(f"{width} × {height} · {subtitle}" + (f" · {effects}" if effects else ""))
+
+    def apply_library_effect(self):
+        if not self.effect_apply.isEnabled() or self.pending_import or self.pending_split:
+            return
+        kind = self.library_choice("特效")
+        before = deepcopy(self.document.data)
+        clip = self.selected
+        effect = self.selected_library_effect(kind)
+        if effect is None:
+            effect = {"type": kind}
+            clip["effects"].append(effect)
+        effect["enabled"] = True
+        effect["params"] = {**(effect.get("params") or {}), "strength": self.effect_strength.value() / 100}
+        if self.document.data != before:
+            self.record(before)
+            self.apply_edit(clip["id"], audio_changed=False)
+        self.statusBar().showMessage(f"已套用「{EFFECT_NAMES[kind]}」")
+
+    def remove_library_effect(self):
+        if not self.effect_remove.isEnabled() or self.pending_import or self.pending_split:
+            return
+        kind = self.library_choice("特效")
+        clip = self.selected
+        effect = self.selected_library_effect(kind)
+        if effect is not None:
+            self.record(deepcopy(self.document.data))
+            clip["effects"].remove(effect)
+            self.apply_edit(clip["id"], audio_changed=False)
+            self.statusBar().showMessage(f"已移除「{EFFECT_NAMES[kind]}」")
+
+    def apply_library_style(self, *, to_caption=False):
+        button = self.style_apply if to_caption else self.style_default
+        if not button.isEnabled() or self.pending_import or self.pending_split:
+            return
+        style_id = self.library_choice("樣式")
+        style = self.subtitle_styles[style_id]
+        project = self.document.data
+        before = deepcopy(project)
+        if to_caption:
+            if not any(entry["id"] == style_id for entry in project["styles"]):
+                project["styles"].append(style.copy())
+            self.selected["caption"]["style_id"] = style_id
+        else:
+            set_default_style(project, style)
+        if project != before:
+            self.record(before)
+            self.apply_edit(self.selected["id"] if self.selected else None, audio_changed=False)
+        scope = "所選字幕" if to_caption else "專案預設"
+        self.statusBar().showMessage(f"已將「{style['name']}」套用至{scope}")
+
+    def apply_library_template(self):
+        row = self.lists["模板"].currentRow()
+        if row >= 0:
+            self.switch_project(None, template=TEMPLATES[row])
+
     def read_document(self):
         p = self.document.data
         self.timeline.set_project(p, self.selected["id"] if self.selected else None)
@@ -870,9 +1041,6 @@ class Workbench(QMainWindow):
         for title, names in {
             "歌詞": [c["caption"]["text"] for c in p["clips"] if c.get("caption")],
             "分鏡": [s["name"] for s in p["scenes"]],
-            "特效": sorted(RENDER_EFFECTS),
-            "樣式": [s["name"] for s in p["styles"]],
-            "模板": ["星芒稜鏡", "白龍・月夜", "電影敘事", "卡拉 OK", "電子音樂", "極簡歌詞", "直式短影音"],
         }.items():
             self.lists[title].blockSignals(True)
             self.lists[title].clear()
@@ -882,6 +1050,7 @@ class Workbench(QMainWindow):
                               if scene.get("clip_id") == self.selected["id"]), -1)
                 self.lists[title].setCurrentRow(index)
             self.lists[title].blockSignals(False)
+        self.refresh_styles()
         self.replace_shot.setEnabled(self.lists["分鏡"].currentRow() >= 0)
         self.undo.setEnabled(bool(self.previous_edits))
         self.undo_action.setEnabled(self.undo.isEnabled())
@@ -1026,7 +1195,9 @@ class Workbench(QMainWindow):
             keys = [f"{TRANSFORM_FIELDS[k['path']][0]} · {k['value']:g} · {stamp(max(0, content_start(c) + k['offset_us']))}"
                     for k in c["keyframes"]]
             self.keyframes.addItems(keys)
-            self.drivers.addItems([f"{e['type']} · {e.get('driver', {}).get('source','none')}" for e in c["effects"]])
+            self.drivers.addItems([f"{EFFECT_NAMES.get(e['type'], e['type'])} · {(e.get('driver') or {}).get('source', 'none')}"
+                                   for e in c["effects"]])
+        self.refresh_preset_actions()
 
     def refresh_key_value(self):
         key = self.key_path.currentData()
