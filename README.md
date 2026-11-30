@@ -1,8 +1,11 @@
 # WhiteDragon MV Studio
 
-WhiteDragon MV Studio 是一套本機歌曲與 MV 編輯器，用來把音訊、字幕、圖片和影片編排成多軌作品，並離線輸出。
+WhiteDragon MV Studio（白龍 MV 工作台）是一套本機歌曲與 MV 編輯器。把歌曲、圖片、MP4 分鏡和歌詞放進多軌時間軸，就能製作逐字卡拉 OK、角色主題曲或直式短片，再離線輸出成影片。針對混合音檔，也可選裝人聲與伴奏分離。
 
-WhiteDragon MV Studio is a local music video editor with multitrack editing, lyric timing, MP4 storyboards, and offline rendering. It runs as a native Qt application.
+WhiteDragon MV Studio is a native Qt music video editor with multitrack editing, karaoke timing, MP4 storyboards, optional local vocal separation, and offline rendering.
+
+- [Windows 安裝版與免安裝版（Releases）](https://github.com/a4725869jgitk-beep/MV--ChatGPT/releases)
+- [功能操作手冊與套用時機](docs/feature-guide.md)
 
 ## 功能與限制
 
@@ -14,13 +17,13 @@ WhiteDragon MV Studio is a local music video editor with multitrack editing, lyr
 
 ### 時間軸、混音與音源分離
 
-- 從時間軸移動或拉伸片段、在游標處分割、刪除。素材可插入、覆蓋、附加到末尾或加入新軌道。支援復原、重做、軌道鎖定、隱藏及靜音。
+- 從時間軸移動或拉伸片段、在游標處分割、刪除。素材可插入、覆蓋、附加到末尾或加入新軌道。可復原、重做及靜音音軌，開啟既有專案時可讀取軌道鎖定與隱藏設定。
 - 支援音訊、人聲 1、人聲 2、音訊 2 等軌道。可調整片段、音軌及主混音的音量，並記錄手動拍點。桌面監聽預備限 10 分鐘。
 - 可選裝 Hybrid Demucs，在本機 CPU 分離人聲與伴奏，並切換原始音訊、分離音軌與專案混音試聽。首次安裝需連線。每次分離限 10 分鐘，結果可能有漏音、殘響或失真。同一份混音裡的個別演唱者需要各自的來源音軌。
 
 ### 歌詞、動畫與預覽
 
-- 可在游標處加入歌詞，調整字幕與逐字時間，指定演唱者、字幕位置和樣式。可為位置、旋轉、縮放及透明度加入關鍵影格，並使用工作台提供的頻譜與音訊驅動特效。
+- 可在游標處加入歌詞，調整字幕與逐字時間、位置和樣式。可為位置、旋轉、縮放及透明度加入關鍵影格，並使用工作台提供的頻譜。演唱者與自訂音訊驅動設定可從既有專案載入。
 - 字幕外觀依本機字型而異，缺字時需要安裝適用的字型。SRT 輸出保留每句的文字及時間。逐字高亮和樣式可透過影片輸出保留。支援的樣式與特效以工作台和渲染器可用項目為準。
 
 ### 特效、樣式與模板
@@ -44,7 +47,9 @@ WhiteDragon MV Studio is a local music video editor with multitrack editing, lyr
 - **安裝版** `WhiteDragon-MV-Studio-v<版本>-Windows-x64-Setup.exe`。安裝到使用者自己的資料夾，可從開始選單開啟，並可選擇建立桌面捷徑。可在 Windows 的「已安裝的應用程式」解除安裝。
 - **免安裝版** `WhiteDragon-MV-Studio-v<版本>-Windows-x64.zip`。完整解壓縮後雙擊 `Start-Studio.cmd`。
 
-倉庫為私人時，請用具有讀取權限的 GitHub 帳號開啟下載頁。進入工作台後可拖放素材或從「檔案」開啟專案。首次儲存專案時可選擇存放位置。需要本機人聲分離時，在程式資料夾執行 `Enable-Audio-Separation.cmd`，完成後重新開啟工作台。
+覆蓋更新前請先關閉舊版工作台，安裝完成後可從開始選單重新開啟。
+
+進入工作台後可匯入素材、將素材庫的項目拖到時間軸，或從「檔案」開啟專案。首次儲存專案時可選擇存放位置。需要本機人聲分離時，在程式資料夾執行 `Enable-Audio-Separation.cmd`，完成後重新開啟工作台。
 
 工作台與 `WhiteDragonMVStudio.exe` 使用同一個白龍圖標。桌面捷徑可指向 `Start-Studio.cmd`，並選擇 EXE 作為圖標來源。若直接開 EXE 時視窗閃退，可從同一資料夾執行 `Start-Studio.cmd`。需要診斷時執行 `Start-Diagnostics.cmd`。在 PowerShell 中，用 `.\Start-Studio.cmd` 或 `.\Start-Diagnostics.cmd` 執行。
 
@@ -84,7 +89,7 @@ GitHub Actions 會在推送 `main`、開立合併至 `main` 的 PR 或手動執�
 | `Ctrl+Z`、`Ctrl+Y` | 復原、重做（Windows） |
 | `` ` `` | 時間軸聚焦時，在游標處分割片段 |
 | `Delete`、`Backspace` | 時間軸聚焦時刪除片段 |
-| `Ctrl+Shift+I`、`Ctrl+Shift+O`、`Ctrl+Shift+E` | 素材庫聚焦時插入、覆蓋、附加到末尾 |
+| `Ctrl+Shift+I`、`Ctrl+Shift+O`、`Ctrl+Shift+E` | 對素材庫所選項目執行插入、覆蓋、附加到末尾 |
 | `F2`、`Delete` | 素材庫聚焦時重新命名、刪除素材 |
 
 ## 授權
