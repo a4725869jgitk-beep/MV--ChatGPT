@@ -22,10 +22,7 @@ def user_folder() -> Path:
 
 def configure() -> None:
     os.environ["WDMV_BUNDLED_TOOLS_DIR"] = str(PACKAGE / "bin")
-    # Load the optional CPU dependencies behind the libraries shipped with Studio.
-    stems = user_folder() / "stems-cp313"
-    if (stems / ".ready").is_file():
-        sys.path.append(str(stems))
+    os.environ["WDMV_PORTABLE_STEMS"] = "1"
 
 
 def signal_window_ready(name: str) -> None:

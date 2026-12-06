@@ -13,7 +13,9 @@ WhiteDragonMVStudio.exe 也可啟動。若直接開 EXE 時視窗閃退，請用
 Start-Diagnostics.cmd 可查看簡化模式的診斷。在 PowerShell 中，加上 .\ 前綴執行。
 啟動記錄在 %LOCALAPPDATA%\WhiteDragonMVStudio\logs，無法寫入時改用 %TEMP%。
 
-如需本機人聲分離，先連線執行 Enable-Audio-Separation.cmd，再重新啟動工作台。
-下載後的推論在本機執行。分離出來的人聲及伴奏可能含有漏音和失真。
+已內建 CPU 分離引擎和模型。在時間軸選取音訊片段，按「分離人聲／伴奏」即可離線使用。
+分離進度顯示在按鈕下方。處理中可按「取消分離」。
+分離完成會切到伴奏試聽，按播放即可聽取。
+已有相容 NVIDIA CUDA 環境可連線執行 Enable-Audio-Separation.cmd --gpu 加裝 GPU 元件。
 
 版本、第三方授權及來源請見 Build-Info.json、THIRD_PARTY_NOTICES.md 及 licenses 資料夾。

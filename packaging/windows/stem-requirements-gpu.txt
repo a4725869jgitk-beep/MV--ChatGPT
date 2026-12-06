@@ -1,0 +1,4 @@
+# Locked wheels for Windows x64 and CPython 3.13.
+onnxruntime-gpu==1.23.2 --hash=sha256:7f1b3f49e5e126b99e23ec86b4203db41c2a911f6165f7624f2bc8267aaca767
+torch @ https://download-r2.pytorch.org/whl/cu128/torch-2.9.1%2Bcu128-cp313-cp313-win_amd64.whl --hash=sha256:ad9183864acdd99fc5143d7ca9d3d2e7ddfc9a9600ff43217825d4e5e9855ccc
+torchvision @ https://download-r2.pytorch.org/whl/cu128/torchvision-0.24.1%2Bcu128-cp313-cp313-win_amd64.whl --hash=sha256:c38b0ece839de439de81ed0e81e915c200975972c0b9419608fa9568aa74ecec

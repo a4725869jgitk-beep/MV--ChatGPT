@@ -118,6 +118,23 @@ jobs:
               }
               if ($process.ExitCode -ne 0) { throw "Qt 結束代碼為 $($process.ExitCode)。" }
               if ($launchLink) { Write-Host '已從開始選單捷徑開啟並關閉工作台。' }
+
+              $tone = Join-Path $profileDir '分離驗收.wav'
+              $stems = Join-Path $profileDir '分離驗收輸出'
+              & (Join-Path $app 'bin\ffmpeg.exe') -hide_banner -loglevel error -f lavfi `
+                -i 'aevalsrc=0.18*sin(2*PI*440*t)+0.1*sin(2*PI*1350*t):s=48000:d=2' -ac 2 -c:a pcm_s16le $tone
+              if ($LASTEXITCODE -ne 0) { throw '無法建立音源分離測試音訊。' }
+              & $pythonExe $script --cli stems $tone $stems
+              if ($LASTEXITCODE -ne 0) { throw '內建模型的首次音源分離失敗。' }
+              $report = Get-Content -LiteralPath (Join-Path $stems 'separation.json') -Raw -Encoding utf8 | ConvertFrom-Json
+              $voiceHash = (Get-FileHash -LiteralPath (Join-Path $stems 'vocals.wav')).Hash
+              $musicHash = (Get-FileHash -LiteralPath (Join-Path $stems 'accompaniment.wav')).Hash
+              $sourceHash = (Get-FileHash -LiteralPath $tone).Hash
+              if ($report.engine -ne 'Audio Separator' -or $report.samples_per_channel -ne 96000 -or
+                  $voiceHash -eq $musicHash -or $voiceHash -eq $sourceHash -or $musicHash -eq $sourceHash) {
+                throw '內建音源分離的引擎、取樣數或輸出異常。'
+              }
+              Write-Host '已在全新使用者設定下從內建模型產生人聲與伴奏。'
             } finally {
               $env:LOCALAPPDATA = $previousLocalAppData
               $env:APPDATA = $previousAppData

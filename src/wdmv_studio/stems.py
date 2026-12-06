@@ -2,7 +2,6 @@
 
 from contextlib import ExitStack
 from hashlib import file_digest
-import importlib.metadata
 import json
 import os
 from pathlib import Path
@@ -12,7 +11,7 @@ import wave
 
 import numpy as np
 
-from .stem_model import MODEL_NAME, MODEL_FILENAME, MODEL_RATE, MODEL_SHA256, OVERLAP_SAMPLES, SEGMENT_SAMPLES, estimate_vocals
+from .stem_model import MODEL_FILENAME, MODEL_NAME, MODEL_SHA256, SEPARATOR_VERSION, default_weights, run_separator
 from .studio_mix import open_pcm
 from .timebase import RATE, SECOND, first_sample
 
@@ -20,12 +19,6 @@ VOCALS = "vocals.wav"
 BACKING = "accompaniment.wav"
 MANIFEST = "separation.json"
 MAX_SAMPLES = 10 * 60 * RATE
-
-
-def default_weights() -> Path:
-    local = os.environ.get("LOCALAPPDATA")
-    root = Path(local) if local else Path.home() / ".local" / "share"
-    return root / "WhiteDragonMVStudio" / "models" / MODEL_FILENAME
 
 
 def source_digest(path: Path) -> str:
@@ -70,7 +63,16 @@ def write_pcm(path: Path, samples: np.ndarray) -> None:
 
 
 def split_file(source: Path, output: Path, *, weights: Path | None = None,
-               start_us=0, end_us=None, progress=None) -> dict:
+               start_us=0, end_us=None, progress=None, chunk_progress=None, cancelled=None) -> dict:
+    def checkpoint():
+        if cancelled is not None and cancelled.is_set():
+            raise RuntimeError("已取消音源分離")
+
+    def report(stage):
+        checkpoint()
+        if progress is not None:
+            progress(stage, 3)
+
     source = source.resolve(strict=True)
     target = output.parent.resolve(strict=True) / output.name
     if os.path.lexists(target):
@@ -79,7 +81,8 @@ def split_file(source: Path, output: Path, *, weights: Path | None = None,
         raise ValueError("分離來源必須是本機音檔")
     weights = weights or default_weights()
     if not weights.is_file():
-        raise FileNotFoundError(f"請先放入官方 Hybrid Demucs 權重。{weights}")
+        raise FileNotFoundError(f"請先安裝 Audio Separator 模型 {MODEL_FILENAME}。{weights}")
+    report(0)
     digest = source_digest(source)
     start_time = monotonic()
     with tempfile.TemporaryDirectory(dir=target.parent, prefix=".wdmv-stems-") as folder:
@@ -87,7 +90,17 @@ def split_file(source: Path, output: Path, *, weights: Path | None = None,
         media = scratch / "media"
         media.mkdir()
         mixture, offset = read_audio(source, scratch, start_us, end_us)
-        estimate = estimate_vocals(mixture, weights, progress)
+        report(1)
+        voice, music = run_separator(mixture, weights, scratch, checkpoint, chunk_progress=chunk_progress)
+        report(2)
+        if any(stem.shape != mixture.shape or not np.isfinite(stem).all() for stem in (voice, music)):
+            raise ValueError("模型回傳了無效或未對齊的音軌")
+        # Project both estimated stems onto the exact original PCM mix.
+        estimate = mixture.astype(np.float32) / 32768
+        estimate += voice
+        estimate -= music
+        estimate *= .5
+        del voice, music
         vocals, backing, adjusted = mix_consistent(mixture, estimate)
         del estimate
         if source_digest(source) != digest:
@@ -100,16 +113,15 @@ def split_file(source: Path, output: Path, *, weights: Path | None = None,
                     raise ValueError("輸出 WAV 樣本數或格式錯誤")
         payload = {
             "source": source.name, "source_sha256": digest,
+            "engine": "Audio Separator", "engine_version": SEPARATOR_VERSION,
             "model": MODEL_NAME, "weights_sha256": MODEL_SHA256,
-            "segment_seconds": SEGMENT_SAMPLES / MODEL_RATE, "overlap_seconds": OVERLAP_SAMPLES / MODEL_RATE,
-            "residual_allocation": "bounded vocal recovery and high-frequency cancellation damping",
-            "torch": importlib.metadata.version("torch"), "torchaudio": importlib.metadata.version("torchaudio"),
             "sample_rate": RATE, "channels": 2, "start_sample": offset,
             "samples_per_channel": len(mixture), "duration_us": round(len(mixture) * SECOND / RATE),
             "pcm16_adjusted_values": adjusted, "processing_seconds": round(monotonic() - start_time, 3),
             "vocals": VOCALS, "accompaniment": BACKING,
         }
         (media / MANIFEST).write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        checkpoint()
         # Reserve the destination only once every file is ready. This avoids overwriting
         # an earlier result or publishing an incomplete pair as a successful split.
         target.mkdir()

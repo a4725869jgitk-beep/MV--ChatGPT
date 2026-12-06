@@ -14,6 +14,8 @@ import tomllib
 from urllib.request import urlopen
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from src.wdmv_studio.stem_model import BUNDLED_STEMS_DIR, MODEL_FILENAME, MODEL_SHA256, MODEL_URL, SEPARATOR_VERSION
+
 
 ROOT = Path(__file__).resolve().parent
 WINDOWS = ROOT / "packaging" / "windows"
@@ -27,6 +29,8 @@ FFMPEG_NAME = "ffmpeg-9.0.2-essentials_build"
 FFMPEG_REVISION = "946fcce07b"
 FFMPEG_SHA = "60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba"
 FFMPEG_URL = "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/" + FFMPEG_NAME + ".zip"
+WHEEL_PLATFORM = ("--platform", "win_amd64", "--implementation", "cp", "--python-version", "3.13", "--abi", "cp313")
+STEM_VC_DLLS = ("msvcp140.dll", "msvcp140_1.dll")
 WHEELS = {
     "cffi-2.0.0-cp313-cp313-win_amd64.whl": "19f705ada2530c1167abacb171925dd886168931e0a7b78f5bffcae5c6b5be75",
     "numpy-2.3.5-cp313-cp313-win_amd64.whl": "00dc4e846108a382c5869e77c6ed514394bdeb3403461d25a829711041217d5b",
@@ -93,6 +97,7 @@ def prepare_inputs(cache: Path) -> None:
     fetch(PYTHON_URL, cache / PYTHON_NAME, PYTHON_SHA)
     fetch(ZIG_URL, cache / (ZIG_NAME + ".zip"), ZIG_SHA)
     fetch(FFMPEG_URL, cache / (FFMPEG_NAME + ".zip"), FFMPEG_SHA)
+    fetch(MODEL_URL, cache / MODEL_FILENAME, MODEL_SHA256)
     wheel_dir = cache / "wheels"
     wheel_dir.mkdir(exist_ok=True)
     if not all((wheel_dir / name).is_file() for name in WHEELS):
@@ -105,8 +110,7 @@ def prepare_inputs(cache: Path) -> None:
             requirements.write_text("\n".join(entries) + "\n", encoding="ascii")
             subprocess.run(
                 [sys.executable, "-m", "pip", "--isolated", "download", "--disable-pip-version-check",
-                 "--require-hashes", "--no-deps", "--only-binary=:all:", "--platform", "win_amd64",
-                 "--implementation", "cp", "--python-version", "3.13", "--abi", "cp313",
+                 "--require-hashes", "--no-deps", "--only-binary=:all:", *WHEEL_PLATFORM,
                  "--index-url", "https://pypi.org/simple", "--dest", str(wheel_dir),
                  "-r", str(requirements)],
                 check=True,
@@ -146,6 +150,30 @@ def install_ffmpeg(archive_path: Path, output: Path) -> None:
             copy_member(archive, f"{FFMPEG_NAME}/{name}", output / path)
 
 
+def install_cpu_stems(cache: Path, application: Path) -> None:
+    folder = application / BUNDLED_STEMS_DIR
+    cpu = folder / "cpu"
+    folder.mkdir()
+    model = cache / MODEL_FILENAME
+    check(model, MODEL_SHA256)
+    shutil.copy2(model, folder / MODEL_FILENAME)
+    subprocess.run([
+        sys.executable, "-m", "pip", "--isolated", "--disable-pip-version-check", "install",
+        "--require-hashes", "--no-deps", "--only-binary=:all:", "--no-compile", *WHEEL_PLATFORM,
+        "--index-url", "https://pypi.org/simple", "--target", str(cpu),
+        "-r", str(WINDOWS / "stem-requirements.txt"),
+        "-r", str(WINDOWS / "stem-requirements-cpu.txt"),
+    ], check=True)
+    # The worker imports modules directly. Pip's generated command wrappers
+    # refer to the build machine's interpreter and are not part of the runtime.
+    for scripts in (cpu / "bin", cpu / "Scripts"):
+        if scripts.is_dir():
+            shutil.rmtree(scripts)
+    required_files(cpu, ("audio_separator/separator/separator.py", "audioread/__init__.py",
+                         "onnxruntime/__init__.py", "torch/__init__.py"))
+    (cpu / ".ready").write_text(f"Audio Separator {SEPARATOR_VERSION} cpu\n", encoding="ascii")
+
+
 def assemble(cache: Path, launcher: Path, output: Path, version: str) -> None:
     output.mkdir()
     runtime, application = output / "runtime", output / "app"
@@ -153,13 +181,19 @@ def assemble(cache: Path, launcher: Path, output: Path, version: str) -> None:
     (runtime / "python313._pth").write_text(
         "python313.zip\n.\nLib\\site-packages\n..\\app\n", encoding="ascii"
     )
+    site_packages = runtime / "Lib" / "site-packages"
     for name, expected in WHEELS.items():
-        unpack(cache / "wheels" / name, runtime / "Lib" / "site-packages", expected)
-    portaudio = runtime / "Lib" / "site-packages" / "_sounddevice_data" / "portaudio-binaries"
+        unpack(cache / "wheels" / name, site_packages, expected)
+    # The standalone separator worker needs these DLLs before it imports any Qt modules.
+    for name in STEM_VC_DLLS:
+        shutil.copy2(site_packages / "PySide6" / name, runtime / name)
+    portaudio = site_packages / "_sounddevice_data" / "portaudio-binaries"
     (portaudio / "libportaudio64bit-asio.dll").unlink()
     shutil.copytree(ROOT / "src" / "wdmv_studio", application / "wdmv_studio",
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    for name in ("launch.py", "install_stems.py", "stem-requirements.txt"):
+    install_cpu_stems(cache, application)
+    for name in ("launch.py", "install_stems.py", "stem-requirements.txt",
+                 "stem-requirements-cpu.txt", "stem-requirements-gpu.txt"):
         shutil.copy2(WINDOWS / name, application)
     for name in ("wdmv.cmd", "Start-Studio.cmd", "Start-Diagnostics.cmd", "Enable-Audio-Separation.cmd"):
         shutil.copy2(WINDOWS / name, output)
@@ -171,6 +205,9 @@ def assemble(cache: Path, launcher: Path, output: Path, version: str) -> None:
     shutil.copytree(ROOT / "licenses", output / "licenses")
     install_ffmpeg(cache / (FFMPEG_NAME + ".zip"), output)
     required_files(output, ("runtime/python.exe", "runtime/LICENSE.txt", "app/launch.py",
+                            "app/install_stems.py", "app/stem-requirements.txt",
+                            "app/stem-requirements-cpu.txt", "app/stem-requirements-gpu.txt",
+                            f"app/{BUNDLED_STEMS_DIR}/{MODEL_FILENAME}", f"app/{BUNDLED_STEMS_DIR}/cpu/.ready",
                             "runtime/Lib/site-packages/PySide6/plugins/platforms/qwindows.dll",
                             "app/wdmv_studio/WhiteDragon.ico", "WhiteDragonMVStudio.exe",
                             "Start-Studio.cmd", "bin/ffmpeg.exe", "bin/ffprobe.exe",
@@ -184,6 +221,8 @@ def assemble(cache: Path, launcher: Path, output: Path, version: str) -> None:
                    "source": f"https://github.com/FFmpeg/FFmpeg/commit/{FFMPEG_REVISION}"},
         "compiler": {ZIG_NAME: ZIG_SHA},
         "wheels": WHEELS,
+        "audio_separator": {"version": SEPARATOR_VERSION, "backend": "cpu", "model": MODEL_FILENAME,
+                            "url": MODEL_URL, "sha256": MODEL_SHA256},
     }, indent=2) + "\n", encoding="utf-8")
 
 

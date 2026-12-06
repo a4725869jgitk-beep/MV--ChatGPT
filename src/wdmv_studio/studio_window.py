@@ -1,5 +1,6 @@
 from copy import deepcopy
 from fractions import Fraction
+import os
 from pathlib import Path
 import re
 import sys
@@ -16,7 +17,7 @@ from PySide6.QtGui import QIcon, QImage, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDockWidget, QDoubleSpinBox, QFileDialog,
     QFormLayout, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QMainWindow, QMenu, QMenuBar, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QStackedWidget,
+    QMainWindow, QMenu, QMenuBar, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QStackedWidget,
     QTabWidget, QToolBar, QVBoxLayout, QWidget,
 )
 
@@ -31,6 +32,7 @@ from .studio_edit import (
 from .studio_effects import MEDIA_EFFECTS
 from .studio_export import CORE_CODECS, export_audio, export_frame, render_studio
 from .stem_project import LISTEN_MODES, add_split, listen_document, source_for_clip
+from .stem_model import PORTABLE_STEMS
 from .stems import default_weights, split_file
 from .studio import MAX_DURATION, StudioDocument, TRACK_NAMES, ensure_audio_tracks, stamp
 from .studio_library import StudioLibrary
@@ -90,7 +92,7 @@ class PreviewMix(QRunnable):
 
 
 class StemSignals(QObject):
-    progress = Signal(int, int)
+    progress = Signal(str, int, int)
     ready = Signal(object)
     error = Signal(str)
 
@@ -106,14 +108,18 @@ class BackgroundSplit(QRunnable):
         self.signals = StemSignals()
 
     def run(self):
-        def progress(done, total):
-            if self.cancelled.is_set():
-                raise RuntimeError("已取消音源分離")
-            self.signals.progress.emit(done, total)
+        stages = ("讀取來源音訊", "載入分離模型", "核對並寫入音軌")
+
+        def progress(stage, _total):
+            self.signals.progress.emit(stages[stage], 0, 0)
+
+        def chunk_progress(phase, done, total):
+            stage = "分離人聲" if phase == 1 else "整理伴奏"
+            self.signals.progress.emit(stage, done, total)
 
         try:
-            progress(0, 0)
-            result = split_file(self.source, self.folder, weights=self.weights, progress=progress)
+            result = split_file(self.source, self.folder, weights=self.weights, progress=progress,
+                                chunk_progress=chunk_progress, cancelled=self.cancelled)
         except Exception as error:
             self.signals.error.emit(str(error))
         else:
@@ -678,6 +684,16 @@ class Workbench(QMainWindow):
         layout.addLayout(imports)
         self.separate_button = self.command_button("分離人聲／伴奏", self.start_split)
         layout.addWidget(self.separate_button)
+        self.split_progress_text = QLabel()
+        self.split_progress_text.setProperty("role", "detail")
+        self.split_progress_bar = QProgressBar()
+        self.split_progress_bar.setObjectName("stemProgress")
+        self.split_progress_bar.setAccessibleName("音源分離進度")
+        self.split_progress_bar.setTextVisible(False)
+        self.split_progress_bar.setFixedHeight(12)
+        for widget in (self.split_progress_text, self.split_progress_bar):
+            widget.hide()
+            layout.addWidget(widget)
         layout.addWidget(asset_list, 3)
         actions = QHBoxLayout()
         actions.setSpacing(4)
@@ -1065,7 +1081,7 @@ class Workbench(QMainWindow):
         self.refresh_selection()
 
     def update_listen_modes(self):
-        mode = self.listen.currentData()
+        selection = self.listen.currentData()
         self.listen.blockSignals(True)
         self.listen.clear()
         self.listen.addItem("專案混音", None)
@@ -1075,11 +1091,19 @@ class Workbench(QMainWindow):
                 continue
             for key, label in LISTEN_MODES:
                 self.listen.addItem(f"{group['name']} · {label}", (group, key))
-        selected = self.listen.findData(mode)
-        self.listen.setCurrentIndex(max(0, selected))
+        self.listen.setCurrentIndex(self.listen_mode_index(selection))
         self.listen.setVisible(self.listen.count() > 1)
         self.listen_label.setVisible(self.listen.count() > 1)
         self.listen.blockSignals(False)
+
+    def listen_mode_index(self, selection):
+        if selection is not None:
+            selected_group, selected_mode = selection
+            for index in range(1, self.listen.count()):
+                group, mode = self.listen.itemData(index)
+                if group["id"] == selected_group["id"] and mode == selected_mode:
+                    return index
+        return 0
 
     def change_listen(self):
         self.stop_playing()
@@ -1095,6 +1119,9 @@ class Workbench(QMainWindow):
     def start_split(self):
         if self.pending_split:
             self.pending_split.cancelled.set()
+            self.separate_button.setText("取消中…")
+            self.separate_button.setEnabled(False)
+            self.split_progress_text.setText("正在取消音源分離")
             self.statusBar().showMessage("正在取消音源分離")
             return
         try:
@@ -1109,7 +1136,13 @@ class Workbench(QMainWindow):
             self.statusBar().showMessage(str(error))
             return
         if not self.stem_weights.is_file():
-            path, _ = QFileDialog.getOpenFileName(self, "選擇 Hybrid Demucs 權重", "", "模型 (*.pt)")
+            if os.environ.get(PORTABLE_STEMS) == "1":
+                self.statusBar().showMessage("內建模型缺少。請完整解壓 ZIP 或重新安裝工作台。")
+                return
+            path, _ = QFileDialog.getOpenFileName(
+                self, "選擇 Audio Separator ONNX 模型",
+                "", "ONNX 模型 (*.onnx)",
+            )
             if not path:
                 return
             self.stem_weights = Path(path)
@@ -1117,39 +1150,53 @@ class Workbench(QMainWindow):
         task = BackgroundSplit(clip["id"], source, folder, self.stem_weights)
         task.signals.ready.connect(self.split_ready)
         task.signals.error.connect(self.split_error)
-        task.signals.progress.connect(
-            lambda part, total: self.statusBar().showMessage(
-                f"本機音源分離 {part}/{total}" if total else "準備 Hybrid Demucs 模型"
-            )
-        )
+        task.signals.progress.connect(self.show_split_progress)
         self.pending_split = task
         self.separate_button.setText("取消分離")
+        self.show_split_progress("讀取來源音訊", 0, 0)
         QThreadPool.globalInstance().start(task)
+
+    def show_split_progress(self, stage, done, total):
+        if self.closed or self.pending_split is None or self.pending_split.cancelled.is_set():
+            return
+        message = f"{stage} · {100 * done // total}%" if total else f"{stage}中…"
+        self.split_progress_text.setText(message)
+        self.split_progress_bar.setRange(0, total)
+        self.split_progress_bar.setValue(done)
+        self.split_progress_text.show()
+        self.split_progress_bar.show()
+        self.statusBar().showMessage(message)
+
+    def finish_split_progress(self):
+        self.split_progress_text.hide()
+        self.split_progress_bar.hide()
+        self.separate_button.setText("分離人聲／伴奏")
 
     def split_ready(self, report):
         task = self.pending_split
         self.pending_split = None
-        self.separate_button.setText("分離人聲／伴奏")
         if self.closed or task is None:
             return
+        self.finish_split_progress()
         self.refresh_selection()
         try:
             original, _, asset = source_for_clip(self.document, task.clip_id)
             if self.document.asset_path(asset) != task.source:
                 raise ValueError("原片段的來源已有變更")
             previous = deepcopy(self.document.data)
-            add_split(self.document, task.clip_id, task.folder, report)
+            group = add_split(self.document, task.clip_id, task.folder, report)
             self.record(previous)
         except (KeyError, OSError, ValueError) as error:
             self.statusBar().showMessage(f"{error} 已分離的檔案位於 {task.folder}")
             return
         self.apply_edit(original["id"])
-        self.statusBar().showMessage("已新增人聲與伴奏。可用試聽音軌選單切換，再儲存 .wdmv。")
+        self.listen.setCurrentIndex(self.listen_mode_index((group, "backing")))
+        self.statusBar().showMessage("已新增人聲與伴奏，並切換到伴奏試聽。按播放即可聽取。")
 
     def split_error(self, error):
         self.pending_split = None
         if not self.closed:
-            self.separate_button.setText("分離人聲／伴奏")
+            self.finish_split_progress()
             self.refresh_selection()
             self.statusBar().showMessage(error)
 
@@ -1166,9 +1213,10 @@ class Workbench(QMainWindow):
         self.refresh_volume_controls()
         self.cut_button.setEnabled(bool(c) and not locked)
         self.delete_button.setEnabled(bool(c) and not locked)
-        self.separate_button.setEnabled(self.pending_split is not None or bool(
-            c and c.get("source_id") and self.track_for(c)["kind"] == "audio"
-        ))
+        can_split = bool(c and c.get("source_id") and self.track_for(c)["kind"] == "audio")
+        if self.pending_split is not None:
+            can_split = not self.pending_split.cancelled.is_set()
+        self.separate_button.setEnabled(can_split)
         self.clip_name.setText(c["label"] if c else "請選取片段")
         self.keyframes.clear()
         self.drivers.clear()

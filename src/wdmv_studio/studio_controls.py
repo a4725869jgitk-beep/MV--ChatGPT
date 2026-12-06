@@ -90,6 +90,12 @@ QWidget[volumeGroup="true"] QLabel {
 QLabel[role="volumeTitle"] { color: #f6eaff; font-weight: 600; }
 QLabel[role="detail"] { color: #c7b9d4; }
 QLabel[role="detail"]:disabled { color: #b3a7be; }
+QProgressBar#stemProgress {
+    background: #30283e;
+    border: 1px solid #544663;
+    border-radius: 5px;
+}
+QProgressBar#stemProgress::chunk { background: #be9ce4; border-radius: 4px; }
 QMenuBar {
     background: transparent;
     spacing: 2px;

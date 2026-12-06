@@ -19,7 +19,7 @@ WhiteDragon MV Studio is a native Qt music video editor with multitrack editing,
 
 - 從時間軸移動或拉伸片段、在游標處分割、刪除。素材可插入、覆蓋、附加到末尾或加入新軌道。可復原、重做及靜音音軌，開啟既有專案時可讀取軌道鎖定與隱藏設定。
 - 支援音訊、人聲 1、人聲 2、音訊 2 等軌道。可調整片段、音軌及主混音的音量，並記錄手動拍點。桌面監聽預備限 10 分鐘。
-- 可選裝 Hybrid Demucs，在本機 CPU 分離人聲與伴奏，並切換原始音訊、分離音軌與專案混音試聽。首次安裝需連線。每次分離限 10 分鐘，結果可能有漏音、殘響或失真。同一份混音裡的個別演唱者需要各自的來源音軌。
+- Windows x64 封包內建 Audio Separator 與 UVR-MDX-NET Voc FT 模型。選取時間軸上的音訊片段，按「分離人聲／伴奏」即可離線處理。完成後會切到伴奏試聽，也可切換原始音訊、人聲、兩軌合聽及專案混音。預設用 CPU，可選 NVIDIA CUDA。每次分離限 10 分鐘，效果依來源而異。
 
 ### 歌詞、動畫與預覽
 
@@ -49,11 +49,13 @@ WhiteDragon MV Studio is a native Qt music video editor with multitrack editing,
 
 覆蓋更新前請先關閉舊版工作台，安裝完成後可從開始選單重新開啟。
 
-進入工作台後可匯入素材、將素材庫的項目拖到時間軸，或從「檔案」開啟專案。首次儲存專案時可選擇存放位置。需要本機人聲分離時，在程式資料夾執行 `Enable-Audio-Separation.cmd`，完成後重新開啟工作台。
+進入工作台後可匯入素材、將素材庫的項目拖到時間軸，或從「檔案」開啟專案。首次儲存專案時可選擇存放位置。
+
+人聲分離可直接使用封包內建的 CPU 引擎和模型。已有相容 NVIDIA CUDA 環境時，可從 PowerShell 執行 `.\Enable-Audio-Separation.cmd --gpu`，連線安裝 GPU 元件。重跑無參數的指令可切回內建的 CPU 引擎。
 
 工作台與 `WhiteDragonMVStudio.exe` 使用同一個白龍圖標。桌面捷徑可指向 `Start-Studio.cmd`，並選擇 EXE 作為圖標來源。若直接開 EXE 時視窗閃退，可從同一資料夾執行 `Start-Studio.cmd`。需要診斷時執行 `Start-Diagnostics.cmd`。在 PowerShell 中，用 `.\Start-Studio.cmd` 或 `.\Start-Diagnostics.cmd` 執行。
 
-一般與簡化模式的啟動記錄分別為 `startup.log`、`startup-safe.log`，位於 `%LOCALAPPDATA%\WhiteDragonMVStudio\logs`。工作台將最近使用的專案與輸出資料夾寫入 `%APPDATA%\WhiteDragonMVStudio\settings.ini`，模型及選配套件則放在 `%LOCALAPPDATA%\WhiteDragonMVStudio` 下。
+一般與簡化模式的啟動記錄分別為 `startup.log`、`startup-safe.log`，位於 `%LOCALAPPDATA%\WhiteDragonMVStudio\logs`。工作台將最近使用的專案與輸出資料夾寫入 `%APPDATA%\WhiteDragonMVStudio\settings.ini`，選配的 GPU 元件放在 `%LOCALAPPDATA%\WhiteDragonMVStudio` 下。
 
 ### 從原始碼執行
 
@@ -67,11 +69,13 @@ py -3.13 -m venv .venv
 
 FFmpeg 搜尋順序為 `WDMV_TOOLS_DIR`、Windows 發行包內附工具、`PATH`，最後是 Windows 預設 WinGet 工具捷徑。從原始碼在 Linux 開啟需要相容的 Qt 顯示環境與 PortAudio。此倉庫的二進位發行以 Windows x64 為目標。
 
+從原始碼使用分離功能可執行 `python -m pip install ".[stems]"`，包含 `audio-separator[cpu]` 和 `audioread`。有相容 NVIDIA CUDA 的虛擬環境可改裝 `".[stems-gpu]"`。首次請下載指定的 ONNX 權重，在工作台選取該檔，或在 `wdmv stems` 指定 `--weights`。 [UVR-MDX-NET Voc FT 模型](https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR-MDX-NET-Voc_FT.onnx)
+
 命令列可執行 `wdmv --help`。在免安裝版中使用 `.\wdmv.cmd --help`。例如便攜專案可以用 `wdmv unpack mv.zip mv` 解包後開啟 `mv/project.wdmv`。
 
 ### 自己打包
 
-在 Windows x64 用具備 pip 的 Python 3.13 執行。打包程式從上游取得並核對嵌入版 Python、Zig、Windows wheels 和 Gyan FFmpeg；下載快取放在 `build/windows-inputs/`。
+在 Windows x64 用具備 pip 的 Python 3.13 執行。打包程式從上游取得並核對嵌入版 Python、Zig、Windows wheels、Gyan FFmpeg 和分離模型。下載快取放在 `build/windows-inputs/`。
 
 ```powershell
 python build_exe.py
@@ -94,4 +98,4 @@ GitHub Actions 會在推送 `main`、開立合併至 `main` 的 PR 或手動執�
 
 ## 授權
 
-本專案原始碼以 MIT 授權發行。Copyright (c) 2026 shirasu_koyuki。第三方工具、動態函式庫與選配模型的來源和適用條款見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+本專案原始碼以 MIT 授權發行。Copyright (c) 2026 shirasu_koyuki。第三方工具、動態函式庫與模型的來源和適用條款見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
